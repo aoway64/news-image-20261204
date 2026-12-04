@@ -12,7 +12,7 @@ A Python program that sums up Friday 4 December 2026's world news in a single 12
 python3 main.py
 ```
 
-Requires Python 3.13 and Pillow. The program writes the front page to `/output/entry.png`.
+Requires Python 3.13, standard library only — the PNG is encoded with zlib and every letter is drawn from a built-in 5x7 bitmap font. The program writes the front page to `/output/entry.png`.
 
 ---
 

@@ -2,14 +2,16 @@
 """Draw Friday 4 December 2026 world news as one image (1200x1500 PNG).
 
 Built for MF-20261204-01 / news-image-20261204, program/v1, Python 3.13.
-Every headline below was reported on 4 December 2026 (checked that morning
-against live news round-ups). No network, no randomness, no borrowed image:
-all shapes and text are drawn here with Pillow + a system sans font.
+STANDARD LIBRARY ONLY: the grading sandbox has no Pillow, so the PNG is
+encoded with zlib/struct and every glyph is drawn from the 5x7 bitmap font
+below. No network, no randomness, no borrowed image.
+Every headline was reported on 4 December 2026.
 Output: /output/entry.png
 """
 import math
 import os
-from PIL import Image, ImageDraw, ImageFont
+import struct
+import zlib
 
 W, H = 1200, 1500
 OUT = "/output/entry.png"
@@ -22,31 +24,141 @@ TEAL = (13, 110, 110)
 GREY = (96, 92, 82)
 LIGHT = (255, 255, 255)
 AMBER = (245, 158, 11)
+AMBER_D = (180, 83, 9)
 SKY = (178, 205, 235)
+DARK = (52, 68, 88)
 
-CANDIDATES = [
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
-    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-]
+# ---- 5x7 bitmap font, rows top to bottom, 5 bits each ----
+FONT = {
+    "A": ("01110", "10001", "10001", "11111", "10001", "10001", "10001"),
+    "B": ("11110", "10001", "10001", "11110", "10001", "10001", "11110"),
+    "C": ("01110", "10001", "10000", "10000", "10000", "10001", "01110"),
+    "D": ("11100", "10010", "10001", "10001", "10001", "10010", "11100"),
+    "E": ("11111", "10000", "10000", "11110", "10000", "10000", "11111"),
+    "F": ("11111", "10000", "10000", "11110", "10000", "10000", "10000"),
+    "G": ("01110", "10001", "10000", "10111", "10001", "10001", "01111"),
+    "H": ("10001", "10001", "10001", "11111", "10001", "10001", "10001"),
+    "I": ("01110", "00100", "00100", "00100", "00100", "00100", "01110"),
+    "J": ("00111", "00010", "00010", "00010", "00010", "10010", "01100"),
+    "K": ("10001", "10010", "10100", "11000", "10100", "10010", "10001"),
+    "L": ("10000", "10000", "10000", "10000", "10000", "10000", "11111"),
+    "M": ("10001", "11011", "10101", "10101", "10001", "10001", "10001"),
+    "N": ("10001", "11001", "10101", "10011", "10001", "10001", "10001"),
+    "O": ("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
+    "P": ("11110", "10001", "10001", "11110", "10000", "10000", "10000"),
+    "Q": ("01110", "10001", "10001", "10001", "10101", "10010", "01101"),
+    "R": ("11110", "10001", "10001", "11110", "10100", "10010", "10001"),
+    "S": ("01111", "10000", "10000", "01110", "00001", "00001", "11110"),
+    "T": ("11111", "00100", "00100", "00100", "00100", "00100", "00100"),
+    "U": ("10001", "10001", "10001", "10001", "10001", "10001", "01110"),
+    "V": ("10001", "10001", "10001", "10001", "10001", "01010", "00100"),
+    "W": ("10001", "10001", "10001", "10101", "10101", "10101", "01010"),
+    "X": ("10001", "01010", "00100", "00100", "00100", "01010", "10001"),
+    "Y": ("10001", "01010", "00100", "00100", "00100", "00100", "00100"),
+    "Z": ("11111", "00001", "00010", "00100", "01000", "10000", "11111"),
+    "0": ("01110", "10001", "10011", "10101", "11001", "10001", "01110"),
+    "1": ("00100", "01100", "00100", "00100", "00100", "00100", "01110"),
+    "2": ("01110", "10001", "00001", "00110", "01000", "10000", "11111"),
+    "3": ("11111", "00010", "00100", "00010", "00001", "10001", "01110"),
+    "4": ("00010", "00110", "01010", "10010", "11111", "00010", "00010"),
+    "5": ("11111", "10000", "11110", "00001", "00001", "10001", "01110"),
+    "6": ("00110", "01000", "10000", "11110", "10001", "10001", "01110"),
+    "7": ("11111", "00001", "00010", "00100", "01000", "01000", "01000"),
+    "8": ("01110", "10001", "10001", "01110", "10001", "10001", "01110"),
+    "9": ("01110", "10001", "10001", "01111", "00001", "00010", "01100"),
+    " ": ("00000", "00000", "00000", "00000", "00000", "00000", "00000"),
+    ".": ("00000", "00000", "00000", "00000", "00000", "01100", "01100"),
+    ",": ("00000", "00000", "00000", "00000", "01100", "00100", "01000"),
+    "'": ("00100", "00100", "01000", "00000", "00000", "00000", "00000"),
+    "-": ("00000", "00000", "00000", "01110", "00000", "00000", "00000"),
+    ":": ("00000", "01100", "01100", "00000", "01100", "01100", "00000"),
+    "!": ("00100", "00100", "00100", "00100", "00100", "00000", "00100"),
+    "$": ("00100", "01111", "10100", "01110", "00101", "11110", "00100"),
+    "/": ("00001", "00010", "00010", "00100", "01000", "01000", "10000"),
+    "(": ("00010", "00100", "01000", "01000", "01000", "00100", "00010"),
+    ")": ("01000", "00100", "00010", "00010", "00010", "00100", "01000"),
+    "%": ("11001", "11010", "00010", "00100", "01000", "01011", "10011"),
+    "+": ("00000", "00100", "00100", "01110", "00100", "00100", "00000"),
+}
+
+buf = bytearray(bytes(PAPER) * (W * H))
 
 
-def font(bold, size):
-    for path in CANDIDATES:
-        if ("Bold" in path) == bold and os.path.exists(path):
-            try:
-                return ImageFont.truetype(path, size)
-            except Exception:
-                pass
-    return ImageFont.load_default()
+def fill_rect(x, y, w, h, color):
+    x0, y0 = max(0, x), max(0, y)
+    x1, y1 = min(W, x + w), min(H, y + h)
+    if x1 <= x0 or y1 <= y0:
+        return
+    row = bytes(color) * (x1 - x0)
+    for yy in range(y0, y1):
+        i = (yy * W + x0) * 3
+        buf[i:i + len(row)] = row
 
 
-def wrap(draw, text, fnt, max_w):
+def outline_rect(x, y, w, h, color, t=2):
+    fill_rect(x, y, w, t, color)
+    fill_rect(x, y + h - t, w, t, color)
+    fill_rect(x, y, t, h, color)
+    fill_rect(x + w - t, y, t, h, color)
+
+
+def fill_circle(cx, cy, r, color):
+    for dy in range(-r, r + 1):
+        dx = int(math.sqrt(r * r - dy * dy))
+        fill_rect(cx - dx, cy + dy, 2 * dx + 1, 1, color)
+
+
+def fill_poly(points, color):
+    ys = [p[1] for p in points]
+    for yy in range(min(ys), max(ys) + 1):
+        xs = []
+        n = len(points)
+        for i in range(n):
+            x1, y1 = points[i]
+            x2, y2 = points[(i + 1) % n]
+            if (y1 <= yy < y2) or (y2 <= yy < y1):
+                xs.append(int(x1 + (yy - y1) * (x2 - x1) / (y2 - y1)))
+        xs.sort()
+        for i in range(0, len(xs) - 1, 2):
+            fill_rect(xs[i], yy, xs[i + 1] - xs[i] + 1, 1, color)
+
+
+def polyline(points, color, t=3):
+    r = max(1, t // 2)
+    for i in range(len(points) - 1):
+        x1, y1 = points[i]
+        x2, y2 = points[i + 1]
+        steps = max(abs(x2 - x1), abs(y2 - y1), 1)
+        for s in range(steps + 1):
+            fill_circle(int(x1 + (x2 - x1) * s / steps),
+                        int(y1 + (y2 - y1) * s / steps), r, color)
+
+
+def text_w(text, s):
+    return len(text) * 6 * s
+
+
+def draw_text(x, y, text, s, color, bold=True):
+    off = max(1, s // 3) if bold else 0
+    for ch in text.upper():
+        glyph = FONT.get(ch, FONT[" "])
+        for row in range(7):
+            bits = glyph[row]
+            for col in range(5):
+                if bits[col] == "1":
+                    fill_rect(x + col * s, y + row * s, s, s, color)
+                    if off:
+                        fill_rect(x + col * s + off, y + row * s, s, s, color)
+        x += 6 * s
+    return x
+
+
+def wrap(text, s, max_w):
+    max_chars = max(1, max_w // (6 * s))
     lines, cur = [], ""
     for word in text.split(" "):
         trial = (cur + " " + word).strip()
-        if draw.textlength(trial, font=fnt) <= max_w:
+        if len(trial) <= max_chars:
             cur = trial
         else:
             if cur:
@@ -57,124 +169,136 @@ def wrap(draw, text, fnt, max_w):
     return lines
 
 
-def para(draw, text, fnt, x, y, max_w, leading, fill=INK):
-    for line in wrap(draw, text, fnt, max_w):
-        draw.text((x, y), line, font=fnt, fill=fill)
+def para(x, y, text, s, max_w, leading, color=INK):
+    for line in wrap(text, s, max_w):
+        draw_text(x, y, line, s, color)
         y += leading
     return y
 
 
-def burst(draw, cx, cy, r, fill, outline):
+def burst(cx, cy, r, fill, outline):
     pts = []
     for i in range(24):
         ang = math.pi * i / 12
         rr = r if i % 2 == 0 else r * 0.45
-        pts.append((cx + rr * math.cos(ang), cy + rr * math.sin(ang)))
-    draw.polygon(pts, fill=fill, outline=outline)
+        pts.append((int(cx + rr * math.cos(ang)), int(cy + rr * math.sin(ang))))
+    fill_poly(pts, fill)
 
 
-img = Image.new("RGB", (W, H), PAPER)
-d = ImageDraw.Draw(img)
 MX = 40
 
 # ---- masthead ----
-d.text((MX, 28), "THE WORLD IN ONE IMAGE", font=font(True, 66), fill=INK)
-d.text((MX, 108), "FRIDAY, 4 DECEMBER 2026", font=font(True, 32), fill=RED)
-d.text((W - MX - 330, 112), "SIX STORIES  •  ONE DAY", font=font(True, 24), fill=GREY)
-d.line([(MX, 156), (W - MX, 156)], fill=INK, width=5)
-d.line([(MX, 164), (W - MX, 164)], fill=RED, width=2)
+draw_text(MX, 26, "THE WORLD IN ONE IMAGE", 8, INK)
+draw_text(MX, 100, "FRIDAY, 4 DECEMBER 2026", 4, RED)
+draw_text(W - MX - text_w("SIX STORIES - ONE DAY", 3), 104,
+          "SIX STORIES - ONE DAY", 3, GREY)
+fill_rect(MX, 146, W - 2 * MX, 5, INK)
+fill_rect(MX, 155, W - 2 * MX, 2, RED)
 
 # ---- lead: Kyiv strike ----
-ly = 184
-d.rectangle([MX, ly, W - MX, 560], outline=INK, width=2)
-d.text((MX + 18, ly + 14), "LEAD STORY  —  UKRAINE", font=font(True, 22), fill=RED)
-d.text((MX + 18, ly + 46), "RUSSIAN STRIKE HITS", font=font(True, 52), fill=INK)
-d.text((MX + 18, ly + 104), "KYIV SHOPPING MALL", font=font(True, 52), fill=INK)
-lead = ("A Russian aerial attack struck a shopping mall in Kyiv, killing "
-        "four people — the third straight day of strikes on Ukraine. "
-        "A strike also hit the German embassy compound.")
-y = para(d, lead, font(False, 24), MX + 18, ly + 176, 620, 32)
-d.text((MX + 18, ly + 312), "4 KILLED  •  3RD DAY OF STRIKES", font=font(True, 26), fill=RED)
-# skyline + burst graphic, right side
-gx0, gy0, gx1, gy1 = 760, ly + 170, W - MX - 18, 560 - 18
-d.rectangle([gx0, gy0, gx1, gy1], fill=SKY)
-for bx, bw, bh in [(775, 70, 90), (855, 55, 130), (920, 65, 80), (995, 50, 110)]:
-    d.rectangle([bx, gy1 - bh, bx + bw, gy1], fill=(52, 68, 88))
-burst(d, 890, gy0 + 62, 58, AMBER, (180, 83, 9))
-d.ellipse([868, gy0 + 40, 912, gy0 + 84], fill=RED)
-d.text((881, gy0 + 48), "!", font=font(True, 30), fill=LIGHT)
+ly = 170
+outline_rect(MX, ly, W - 2 * MX, 386, INK, 2)
+draw_text(MX + 18, ly + 14, "LEAD STORY - UKRAINE", 3, RED)
+draw_text(MX + 18, ly + 46, "RUSSIAN STRIKE HITS", 7, INK)
+draw_text(MX + 18, ly + 104, "KYIV SHOPPING MALL", 7, INK)
+para(MX + 18, ly + 170,
+     "RUSSIAN MISSILES STRUCK A KYIV SHOPPING MALL, KILLING FOUR PEOPLE, "
+     "ON THE THIRD STRAIGHT DAY OF STRIKES ON UKRAINE. THE GERMAN EMBASSY "
+     "WAS ALSO HIT.", 3, 620, 27)
+draw_text(MX + 18, ly + 330, "4 KILLED - 3RD DAY OF STRIKES", 3, RED)
+gx0, gy0, gx1, gy1 = 700, ly + 170, W - MX - 18, ly + 368
+fill_rect(gx0, gy0, gx1 - gx0, gy1 - gy0, SKY)
+for bx, bw, bh in [(716, 70, 90), (800, 55, 130), (868, 65, 80), (948, 50, 110), (1010, 80, 64), (1100, 30, 96)]:
+    fill_rect(bx, gy1 - bh, bw, bh, DARK)
+burst(905, ly + 232, 56, AMBER, AMBER_D)
+fill_circle(905, ly + 232, 22, RED)
+draw_text(905 - 12, ly + 232 - 17, "!", 5, LIGHT)
 
 # ---- row 1: Nvidia | India ----
-ry = 584
+ry = 580
 rh = 330
-for x0, x1 in [(MX, 588), (612, W - MX)]:
-    d.rectangle([x0, ry, x1, ry + rh], outline=INK, width=2)
-# Nvidia
-d.text((MX + 16, ry + 12), "TECH  —  UNITED STATES", font=font(True, 20), fill=BLUE)
-d.text((MX + 16, ry + 42), "NVIDIA CHIPS", font=font(True, 40), fill=INK)
-d.text((MX + 16, ry + 88), "SMUGGLED TO CHINA", font=font(True, 40), fill=INK)
-para(d, "CEO Jensen Huang told a US Senate committee that computers "
-        "containing Nvidia AI chips were diverted to China through a "
-        "complex supply chain.",
-     font(False, 22), MX + 16, ry + 142, 500, 29)
-d.rectangle([MX + 16, ry + 262, MX + 516, ry + 300], fill=INK)
-d.text((MX + 30, ry + 270), "CHIP  •  AI  •  SENATE HEARING", font=font(True, 20), fill=LIGHT)
-# India
-d.text((628, ry + 12), "POLITICS  —  INDIA", font=font(True, 20), fill=RED)
-d.text((628, ry + 42), "WOMEN'S SEATS", font=font(True, 40), fill=INK)
-d.text((628, ry + 88), "BILL PASSES", font=font(True, 40), fill=INK)
-para(d, "Parliament passed bills on women's reservation and delimitation: "
-        "the Rajya Sabha voted 177–65. States must now ratify them.",
-     font(False, 22), 628, ry + 142, 500, 29)
-d.text((628, ry + 262), "177–65  •  RAJYA SABHA", font=font(True, 26), fill=RED)
+outline_rect(MX, ry, 548, rh, INK, 2)
+outline_rect(612, ry, 548, rh, INK, 2)
+draw_text(MX + 16, ry + 12, "TECH - UNITED STATES", 3, BLUE)
+draw_text(MX + 16, ry + 46, "NVIDIA CHIPS", 4, INK)
+draw_text(MX + 16, ry + 82, "SMUGGLED TO CHINA", 4, INK)
+para(MX + 16, ry + 126,
+     "CEO JENSEN HUANG TOLD A US SENATE PANEL THAT COMPUTERS WITH NVIDIA "
+     "AI CHIPS WERE DIVERTED TO CHINA.", 3, 500, 27)
+fill_rect(MX + 16, ry + 270, 500, 34, INK)
+draw_text(MX + 30, ry + 277, "CHIP - AI - SENATE HEARING", 2, LIGHT, bold=False)
+
+draw_text(628, ry + 12, "POLITICS - INDIA", 3, RED)
+draw_text(628, ry + 46, "WOMEN'S SEATS", 4, INK)
+draw_text(628, ry + 82, "BILL PASSES", 4, INK)
+para(628, ry + 126,
+     "PARLIAMENT PASSED THE WOMEN'S RESERVATION AND DELIMITATION BILLS. "
+     "THE RAJYA SABHA VOTED 177-65. STATES MUST NOW RATIFY THEM.",
+     3, 500, 27)
+draw_text(628, ry + 292, "177-65 - RAJYA SABHA", 3, RED)
 
 # ---- row 2: Nobel | El Nino ----
-ry = 938
-for x0, x1 in [(MX, 588), (612, W - MX)]:
-    d.rectangle([x0, ry, x1, ry + rh], outline=INK, width=2)
-# Nobel
-d.text((MX + 16, ry + 12), "NORWAY  —  NOBEL PRIZE", font=font(True, 20), fill=TEAL)
-d.text((MX + 16, ry + 42), "PEACE PRIZE CHIEF", font=font(True, 40), fill=INK)
-d.text((MX + 16, ry + 88), "IS OUSTED", font=font(True, 40), fill=INK)
-para(d, "Norway declined to give Nobel Peace Prize committee head "
-        "Jorgen Watne Frydnes a second term. Trump called the prize "
-        "'politically controlled'.",
-     font(False, 22), MX + 16, ry + 142, 500, 29)
-d.ellipse([MX + 16, ry + 262, MX + 76, ry + 322], fill=AMBER, outline=(180, 83, 9))
-d.text((MX + 34, ry + 276), "N", font=font(True, 30), fill=INK)
-d.text((MX + 92, ry + 278), "A RARE REBUKE IN OSLO", font=font(True, 20), fill=GREY)
-# El Nino
-d.text((628, ry + 12), "CLIMATE  —  WORLD WEATHER", font=font(True, 20), fill=TEAL)
-d.text((628, ry + 42), "SUPER EL NINO", font=font(True, 40), fill=INK)
-d.text((628, ry + 88), "TO LAST INTO 2027", font=font(True, 40), fill=INK)
-para(d, "The World Meteorological Organization says the supersized "
-        "El Nino will persist into 2027, prolonging extreme-weather "
-        "risk around the world.",
-     font(False, 22), 628, ry + 142, 500, 29)
-for i, wx in enumerate(range(628, 1128, 60)):
-    d.arc([wx, ry + 268, wx + 50, ry + 300], 0, 180, fill=BLUE, width=3)
-d.text((628, ry + 300), "", font=font(False, 20), fill=INK)
+ry = 934
+outline_rect(MX, ry, 548, rh, INK, 2)
+outline_rect(612, ry, 548, rh, INK, 2)
+draw_text(MX + 16, ry + 12, "NORWAY - NOBEL PRIZE", 3, TEAL)
+draw_text(MX + 16, ry + 46, "PEACE PRIZE CHIEF", 4, INK)
+draw_text(MX + 16, ry + 82, "IS OUSTED", 4, INK)
+para(MX + 16, ry + 126,
+     "NORWAY DECLINED A SECOND TERM FOR PEACE PRIZE CHIEF JORGEN WATNE "
+     "FRYDNES. TRUMP CALLED THE PRIZE 'POLITICALLY CONTROLLED'.",
+     3, 500, 27)
+fill_circle(MX + 42, ry + 290, 27, AMBER_D)
+fill_circle(MX + 42, ry + 290, 24, AMBER)
+draw_text(MX + 42 - 12, ry + 290 - 14, "N", 4, INK)
+draw_text(MX + 86, ry + 284, "A RARE REBUKE IN OSLO", 2, GREY, bold=False)
 
-# ---- bottom strip: chess + also today ----
-by = 1292
-d.rectangle([MX, by, W - MX, 1430], outline=INK, width=2)
-d.text((MX + 16, by + 10), "SPORT  —  WORLD CHESS, GENEVA", font=font(True, 20), fill=BLUE)
-d.text((MX + 16, by + 38), "GUKESH DRAWS GAME 7", font=font(True, 34), fill=INK)
-d.text((MX + 16, by + 80), "Champion D Gukesh held Javokhir Sindarov, ending a two-game losing run.",
-       font=font(False, 20), fill=INK)
-# mini chessboard
-bx, byy = 1010, by + 8
+draw_text(628, ry + 12, "CLIMATE - WORLD WEATHER", 3, TEAL)
+draw_text(628, ry + 46, "SUPER EL NINO", 4, INK)
+draw_text(628, ry + 82, "TO LAST INTO 2027", 4, INK)
+para(628, ry + 126,
+     "THE WORLD METEOROLOGICAL ORGANIZATION SAYS THE SUPERSIZED EL NINO "
+     "WILL PERSIST INTO 2027, PROLONGING EXTREME-WEATHER RISK WORLDWIDE.",
+     3, 500, 27)
+for cx in range(640, 1120, 56):
+    pts = [(int(cx + 24 + 18 * math.cos(math.pi * i / 12)),
+            int(ry + 296 + 18 * math.sin(math.pi * i / 12)))
+           for i in range(13)]
+    polyline(pts, BLUE, 3)
+
+# ---- bottom strip: chess ----
+by = 1288
+outline_rect(MX, by, W - 2 * MX, 138, INK, 2)
+draw_text(MX + 16, by + 12, "SPORT - WORLD CHESS, GENEVA", 3, BLUE)
+draw_text(MX + 16, by + 44, "GUKESH DRAWS GAME 7", 4, INK)
+para(MX + 16, by + 84,
+     "CHAMPION D GUKESH HELD JAVOKHIR SINDAROV, ENDING A TWO-GAME "
+     "LOSING RUN.", 3, 930, 27)
+bx, byy = 1016, by + 12
 for r in range(4):
     for c in range(4):
-        d.rectangle([bx + c * 26, byy + r * 26, bx + c * 26 + 26, byy + r * 26 + 26],
-                    fill=INK if (r + c) % 2 == 0 else LIGHT, outline=GREY)
-d.text((bx + 8, byy + 108), "8x8", font=font(True, 16), fill=GREY)
+        fill_rect(bx + c * 26, byy + r * 26, 26, 26,
+                  INK if (r + c) % 2 == 0 else LIGHT)
+outline_rect(bx, byy, 104, 104, GREY, 1)
 
-# ---- footer: also today ----
-fy = 1452
-d.text((MX, fy), "ALSO TODAY:  Rubio warns on widening Ukraine war at NATO  •  UN seeks $2.8bn for Africa hunger  •  5.5 quake in Turkey",
-       font=font(False, 17), fill=GREY)
+# ---- footer ----
+draw_text(MX, 1444,
+          "ALSO: RUBIO WARNS NATO ON WIDER WAR - UN SEEKS $2.8BN FOR "
+          "AFRICA - 5.5 QUAKE, TURKEY", 2, GREY, bold=False)
 
+
+def chunk(tag, data):
+    return (struct.pack(">I", len(data)) + tag + data +
+            struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+
+
+raw = b"".join(b"\x00" + bytes(buf[y * W * 3:(y + 1) * W * 3])
+               for y in range(H))
+png = (b"\x89PNG\r\n\x1a\n"
+       + chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0))
+       + chunk(b"IDAT", zlib.compress(raw, 6))
+       + chunk(b"IEND", b""))
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
-img.save(OUT)
-print("WROTE", OUT, img.size)
+with open(OUT, "wb") as fh:
+    fh.write(png)
+print("WROTE", OUT, len(png))
